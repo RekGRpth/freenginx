@@ -106,6 +106,8 @@ typedef struct {
     size_t                dinf_size;
     size_t                size;
 
+    u_char                mdhd_version;
+
     ngx_chain_t           out[NGX_HTTP_MP4_LAST_ATOM + 1];
 
     ngx_buf_t             trak_atom_buf;
@@ -265,7 +267,8 @@ static ngx_int_t ngx_http_mp4_atofp(u_char *line, size_t n, size_t point);
 static ngx_int_t ngx_http_mp4_process(ngx_http_mp4_file_t *mp4);
 static ngx_int_t ngx_http_mp4_read_atom(ngx_http_mp4_file_t *mp4,
     ngx_http_mp4_atom_handler_t *atom, uint64_t atom_data_size);
-static ngx_int_t ngx_http_mp4_read(ngx_http_mp4_file_t *mp4, size_t size);
+static ngx_int_t ngx_http_mp4_read(ngx_http_mp4_file_t *mp4, off_t end,
+    size_t size);
 static ngx_int_t ngx_http_mp4_read_ftyp_atom(ngx_http_mp4_file_t *mp4,
     uint64_t atom_data_size);
 static ngx_int_t ngx_http_mp4_read_moov_atom(ngx_http_mp4_file_t *mp4,
@@ -974,7 +977,7 @@ ngx_http_mp4_read_atom(ngx_http_mp4_file_t *mp4,
 
     while (mp4->offset < end) {
 
-        if (ngx_http_mp4_read(mp4, sizeof(uint32_t)) != NGX_OK) {
+        if (ngx_http_mp4_read(mp4, end, sizeof(uint32_t)) != NGX_OK) {
             return NGX_ERROR;
         }
 
@@ -988,37 +991,28 @@ ngx_http_mp4_read_atom(ngx_http_mp4_file_t *mp4,
             return NGX_OK;
         }
 
-        if (atom_size < sizeof(ngx_mp4_atom_header_t)) {
+        if (atom_size == 1) {
 
-            if (atom_size == 1) {
-
-                if (ngx_http_mp4_read(mp4, sizeof(ngx_mp4_atom_header64_t))
-                    != NGX_OK)
-                {
-                    return NGX_ERROR;
-                }
-
-                /* 64-bit atom size */
-                atom_header = mp4->buffer_pos;
-                atom_size = ngx_mp4_get_64value(atom_header + 8);
-                atom_header_size = sizeof(ngx_mp4_atom_header64_t);
-
-                if (atom_size < sizeof(ngx_mp4_atom_header64_t)) {
-                    ngx_log_error(NGX_LOG_ERR, mp4->file.log, 0,
-                                  "\"%s\" mp4 atom is too small:%uL",
-                                  mp4->file.name.data, atom_size);
-                    return NGX_ERROR;
-                }
-
-            } else {
-                ngx_log_error(NGX_LOG_ERR, mp4->file.log, 0,
-                              "\"%s\" mp4 atom is too small:%uL",
-                              mp4->file.name.data, atom_size);
+            if (ngx_http_mp4_read(mp4, end, sizeof(ngx_mp4_atom_header64_t))
+                != NGX_OK)
+            {
                 return NGX_ERROR;
             }
+
+            /* 64-bit atom size */
+            atom_header = mp4->buffer_pos;
+            atom_size = ngx_mp4_get_64value(atom_header + 8);
+            atom_header_size = sizeof(ngx_mp4_atom_header64_t);
         }
 
-        if (ngx_http_mp4_read(mp4, sizeof(ngx_mp4_atom_header_t)) != NGX_OK) {
+        if (atom_size < atom_header_size) {
+            ngx_log_error(NGX_LOG_ERR, mp4->file.log, 0,
+                          "\"%s\" mp4 atom is too small:%uL",
+                          mp4->file.name.data, atom_size);
+            return NGX_ERROR;
+        }
+
+        if (ngx_http_mp4_read(mp4, end, atom_header_size) != NGX_OK) {
             return NGX_ERROR;
         }
 
@@ -1064,7 +1058,7 @@ ngx_http_mp4_read_atom(ngx_http_mp4_file_t *mp4,
 
 
 static ngx_int_t
-ngx_http_mp4_read(ngx_http_mp4_file_t *mp4, size_t size)
+ngx_http_mp4_read(ngx_http_mp4_file_t *mp4, off_t end, size_t size)
 {
     ssize_t  n;
 
@@ -1079,6 +1073,12 @@ ngx_http_mp4_read(ngx_http_mp4_file_t *mp4, size_t size)
     if (mp4->buffer_size < size) {
         ngx_log_error(NGX_LOG_ERR, mp4->file.log, 0,
                       "\"%s\" mp4 file truncated", mp4->file.name.data);
+        return NGX_ERROR;
+    }
+
+    if (mp4->offset + (off_t) size > end) {
+        ngx_log_error(NGX_LOG_ERR, mp4->file.log, 0,
+                      "\"%s\" mp4 atom truncated", mp4->file.name.data);
         return NGX_ERROR;
     }
 
@@ -1221,7 +1221,10 @@ ngx_http_mp4_read_moov_atom(ngx_http_mp4_file_t *mp4, uint64_t atom_data_size)
                          + NGX_HTTP_MP4_MOOV_BUFFER_EXCESS * no_mdat;
     }
 
-    if (ngx_http_mp4_read(mp4, (size_t) atom_data_size) != NGX_OK) {
+    if (ngx_http_mp4_read(mp4, mp4->offset + atom_data_size,
+                          (size_t) atom_data_size)
+        != NGX_OK)
+    {
         return NGX_ERROR;
     }
 
@@ -1775,7 +1778,7 @@ typedef struct {
 static ngx_int_t
 ngx_http_mp4_read_mdhd_atom(ngx_http_mp4_file_t *mp4, uint64_t atom_data_size)
 {
-    u_char                 *atom_header;
+    u_char                 *atom_header, version;
     size_t                  atom_size;
     uint32_t                timescale;
     uint64_t                duration, start_time, length_time;
@@ -1799,6 +1802,7 @@ ngx_http_mp4_read_mdhd_atom(ngx_http_mp4_file_t *mp4, uint64_t atom_data_size)
 
     if (mdhd_atom->version[0] == 0) {
         /* version 0: everything is 32-bit */
+        version = 0;
         timescale = ngx_mp4_get_32value(mdhd_atom->timescale);
         duration = ngx_mp4_get_32value(mdhd_atom->duration);
 
@@ -1812,6 +1816,7 @@ ngx_http_mp4_read_mdhd_atom(ngx_http_mp4_file_t *mp4, uint64_t atom_data_size)
             return NGX_ERROR;
         }
 
+        version = 1;
         timescale = ngx_mp4_get_32value(mdhd64_atom->timescale);
         duration = ngx_mp4_get_64value(mdhd64_atom->duration);
     }
@@ -1853,6 +1858,7 @@ ngx_http_mp4_read_mdhd_atom(ngx_http_mp4_file_t *mp4, uint64_t atom_data_size)
     }
 
     trak->mdhd_size = atom_size;
+    trak->mdhd_version = version;
     trak->timescale = timescale;
     trak->duration = duration;
 
@@ -1873,7 +1879,7 @@ ngx_http_mp4_read_mdhd_atom(ngx_http_mp4_file_t *mp4, uint64_t atom_data_size)
 
 static void
 ngx_http_mp4_update_mdhd_atom(ngx_http_mp4_file_t *mp4,
-            ngx_http_mp4_trak_t *trak)
+    ngx_http_mp4_trak_t *trak)
 {
     ngx_buf_t              *atom;
     ngx_mp4_mdhd_atom_t    *mdhd_atom;
@@ -1887,7 +1893,7 @@ ngx_http_mp4_update_mdhd_atom(ngx_http_mp4_file_t *mp4,
     mdhd_atom = (ngx_mp4_mdhd_atom_t *) atom->pos;
     mdhd64_atom = (ngx_mp4_mdhd64_atom_t *) atom->pos;
 
-    if (mdhd_atom->version[0] == 0) {
+    if (trak->mdhd_version == 0) {
         ngx_mp4_set_32value(mdhd_atom->duration, trak->duration);
 
     } else {
