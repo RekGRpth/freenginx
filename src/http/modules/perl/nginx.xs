@@ -350,7 +350,7 @@ header_in(r, key)
         }
 
         if (len != h[i].key.len
-            || ngx_strcasecmp(p, h[i].key.data) != 0)
+            || ngx_strncasecmp(p, h[i].key.data, len) != 0)
         {
             continue;
         }
