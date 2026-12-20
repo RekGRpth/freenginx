@@ -1684,6 +1684,7 @@ ngx_mail_auth_http_header_value(ngx_mail_session_t *s, ngx_str_t *name,
 {
     u_char                    *p, ch;
     size_t                     len;
+    ngx_str_t                  key;
     ngx_uint_t                 i, n;
     ngx_list_part_t           *part;
     ngx_table_elt_t           *header, *h, **ph;
@@ -1691,8 +1692,12 @@ ngx_mail_auth_http_header_value(ngx_mail_session_t *s, ngx_str_t *name,
 
     ctx = ngx_mail_get_module_ctx(s, ngx_mail_auth_http_module);
 
+    h = NULL;
     ph = &h;
     len = 0;
+
+    key.len = name->len;
+    key.data = name->data;
 
     part = &ctx->headers.part;
     header = part->elts;
@@ -1709,27 +1714,42 @@ ngx_mail_auth_http_header_value(ngx_mail_session_t *s, ngx_str_t *name,
             i = 0;
         }
 
-        if (header[i].key.len != name->len) {
+        if (header[i].key.len != key.len) {
             continue;
         }
 
-        for (n = 0; n < name->len; n++) {
-            ch = header[i].key.data[n];
+        if (h == NULL) {
 
-            if (ch >= 'A' && ch <= 'Z') {
-                ch |= 0x20;
+            /*
+             * find the first header which matches the variable name,
+             * ignoring "_" vs "-" difference, and then all additional
+             * headers with the same name
+             */
 
-            } else if (ch == '-') {
-                ch = '_';
+            for (n = 0; n < key.len; n++) {
+                ch = header[i].key.data[n];
+
+                if (ch >= 'A' && ch <= 'Z') {
+                    ch |= 0x20;
+
+                } else if (ch == '-') {
+                    ch = '_';
+                }
+
+                if (key.data[n] != ch) {
+                    break;
+                }
             }
 
-            if (name->data[n] != ch) {
-                break;
+            if (n != key.len) {
+                continue;
             }
-        }
 
+            key.data = header[i].key.data;
 
-        if (n != name->len) {
+        } else if (ngx_strncasecmp(key.data, header[i].key.data, key.len)
+                   != 0)
+        {
             continue;
         }
 
