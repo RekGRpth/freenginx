@@ -175,6 +175,7 @@ ngx_mail_limit_conn_handler(ngx_mail_session_t *s)
         ctx = limits[i].shm_zone->data;
 
         if (ngx_mail_limit_conn_key(s, ctx, &key) != NGX_OK) {
+            ngx_mail_auth_http_cleanup(s);
             ngx_mail_session_internal_server_error(s);
             return NGX_ERROR;
         }
@@ -213,6 +214,7 @@ ngx_mail_limit_conn_handler(ngx_mail_session_t *s)
                     return NGX_OK;
                 }
 
+                ngx_mail_auth_http_cleanup(s);
                 ngx_mail_session_internal_server_error(s);
                 return NGX_ERROR;
             }
@@ -245,6 +247,7 @@ ngx_mail_limit_conn_handler(ngx_mail_session_t *s)
                     return NGX_OK;
                 }
 
+                ngx_mail_auth_http_cleanup(s);
                 ngx_mail_limit_conn_send_error(s);
                 return NGX_BUSY;
             }
@@ -261,6 +264,7 @@ ngx_mail_limit_conn_handler(ngx_mail_session_t *s)
                                    sizeof(ngx_mail_limit_conn_cleanup_t));
         if (cln == NULL) {
             ngx_mail_limit_conn_cleanup_node(limits[i].shm_zone, node);
+            ngx_mail_auth_http_cleanup(s);
             ngx_mail_session_internal_server_error(s);
             return NGX_ERROR;
         }

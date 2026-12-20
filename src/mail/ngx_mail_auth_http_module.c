@@ -934,7 +934,6 @@ ngx_mail_auth_http_process_headers(ngx_mail_session_t *s,
             /* check connection limits */
 
             if (ngx_mail_limit_conn_handler(s) != NGX_OK) {
-                ngx_destroy_pool(ctx->pool);
                 return NGX_ERROR;
             }
 
@@ -1777,6 +1776,17 @@ ngx_mail_auth_http_header_value(ngx_mail_session_t *s, ngx_str_t *name,
     }
 
     return NGX_OK;
+}
+
+
+void
+ngx_mail_auth_http_cleanup(ngx_mail_session_t *s)
+{
+    ngx_mail_auth_http_ctx_t  *ctx;
+
+    ctx = ngx_mail_get_module_ctx(s, ngx_mail_auth_http_module);
+
+    ngx_destroy_pool(ctx->pool);
 }
 
 
