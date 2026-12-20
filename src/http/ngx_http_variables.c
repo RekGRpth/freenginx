@@ -1033,7 +1033,9 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
 
             key.data = header[i].key.data;
 
-        } else if (ngx_strcasecmp(key.data, header[i].key.data) != 0) {
+        } else if (ngx_strncasecmp(key.data, header[i].key.data, key.len)
+                   != 0)
+        {
             continue;
         }
 
