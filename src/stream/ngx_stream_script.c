@@ -14,13 +14,17 @@ static ngx_int_t ngx_stream_script_init_arrays(
     ngx_stream_script_compile_t *sc);
 static ngx_int_t ngx_stream_script_done(ngx_stream_script_compile_t *sc);
 static ngx_int_t ngx_stream_script_add_copy_code(
-    ngx_stream_script_compile_t *sc, ngx_str_t *value, ngx_uint_t last);
+    ngx_stream_script_compile_t *sc, ngx_str_t *value);
 static ngx_int_t ngx_stream_script_add_var_code(
     ngx_stream_script_compile_t *sc, ngx_str_t *name);
 #if (NGX_PCRE)
 static ngx_int_t ngx_stream_script_add_capture_code(
     ngx_stream_script_compile_t *sc, ngx_uint_t n);
 #endif
+static ngx_int_t ngx_stream_script_add_zero_code(
+    ngx_stream_script_compile_t *sc);
+static size_t ngx_stream_script_zero_len_code(ngx_stream_script_engine_t *e);
+static void ngx_stream_script_zero_code(ngx_stream_script_engine_t *e);
 static ngx_int_t ngx_stream_script_add_full_name_code(
     ngx_stream_script_compile_t *sc);
 static void ngx_stream_script_full_name_code(ngx_stream_script_engine_t *e);
@@ -466,9 +470,7 @@ ngx_stream_script_compile(ngx_stream_script_compile_t *sc)
 
         sc->size += name.len;
 
-        if (ngx_stream_script_add_copy_code(sc, &name, (i == sc->source->len))
-            != NGX_OK)
-        {
+        if (ngx_stream_script_add_copy_code(sc, &name) != NGX_OK) {
             return NGX_ERROR;
         }
     }
@@ -593,15 +595,10 @@ ngx_stream_script_init_arrays(ngx_stream_script_compile_t *sc)
 static ngx_int_t
 ngx_stream_script_done(ngx_stream_script_compile_t *sc)
 {
-    ngx_str_t    zero;
-    uintptr_t   *code;
+    uintptr_t  *code;
 
-    if (sc->zero) {
-
-        zero.len = 1;
-        zero.data = (u_char *) "\0";
-
-        if (ngx_stream_script_add_copy_code(sc, &zero, 0) != NGX_OK) {
+    if (sc->zero || sc->conf_prefix || sc->root_prefix) {
+        if (ngx_stream_script_add_zero_code(sc) != NGX_OK) {
             return NGX_ERROR;
         }
     }
@@ -681,14 +678,10 @@ ngx_stream_script_check_length(ngx_stream_script_engine_t *e, size_t len)
 
 static ngx_int_t
 ngx_stream_script_add_copy_code(ngx_stream_script_compile_t *sc,
-    ngx_str_t *value, ngx_uint_t last)
+    ngx_str_t *value)
 {
-    u_char                         *p;
-    size_t                          size, len, zero;
+    size_t                          size;
     ngx_stream_script_copy_code_t  *code;
-
-    zero = (sc->zero && last);
-    len = value->len + zero;
 
     code = ngx_stream_script_add_code(*sc->lengths,
                                       sizeof(ngx_stream_script_copy_code_t),
@@ -699,10 +692,10 @@ ngx_stream_script_add_copy_code(ngx_stream_script_compile_t *sc,
 
     code->code = (ngx_stream_script_code_pt) (uintptr_t)
                                                ngx_stream_script_copy_len_code;
-    code->len = len;
+    code->len = value->len;
 
     size = sizeof(ngx_stream_script_copy_code_t)
-           + ngx_align(len, sizeof(uintptr_t));
+           + ngx_align(value->len, sizeof(uintptr_t));
 
     code = ngx_stream_script_add_code(*sc->values, size, &sc->main);
     if (code == NULL) {
@@ -710,15 +703,10 @@ ngx_stream_script_add_copy_code(ngx_stream_script_compile_t *sc,
     }
 
     code->code = ngx_stream_script_copy_code;
-    code->len = len;
+    code->len = value->len;
 
-    p = ngx_cpymem((u_char *) code + sizeof(ngx_stream_script_copy_code_t),
-                   value->data, value->len);
-
-    if (zero) {
-        *p = '\0';
-        sc->zero = 0;
-    }
+    ngx_memcpy((u_char *) code + sizeof(ngx_stream_script_copy_code_t),
+               value->data, value->len);
 
     return NGX_OK;
 }
@@ -978,6 +966,56 @@ ngx_stream_script_copy_capture_code(ngx_stream_script_engine_t *e)
 
 
 static ngx_int_t
+ngx_stream_script_add_zero_code(ngx_stream_script_compile_t *sc)
+{
+    uintptr_t  *code;
+
+    code = ngx_stream_script_add_code(*sc->lengths, sizeof(uintptr_t), NULL);
+    if (code == NULL) {
+        return NGX_ERROR;
+    }
+
+    *code = (uintptr_t) ngx_stream_script_zero_len_code;
+
+    code = ngx_stream_script_add_code(*sc->values, sizeof(uintptr_t),
+                                      &sc->main);
+    if (code == NULL) {
+        return NGX_ERROR;
+    }
+
+    *code = (uintptr_t) ngx_stream_script_zero_code;
+
+    return NGX_OK;
+}
+
+
+static size_t
+ngx_stream_script_zero_len_code(ngx_stream_script_engine_t *e)
+{
+    e->ip += sizeof(uintptr_t);
+
+    return 1;
+}
+
+
+static void
+ngx_stream_script_zero_code(ngx_stream_script_engine_t *e)
+{
+    ngx_log_debug0(NGX_LOG_DEBUG_HTTP, e->session->connection->log, 0,
+                   "stream script zero");
+
+    if (ngx_stream_script_check_length(e, 1) != NGX_OK) {
+        return;
+    }
+
+    *e->pos++ = '\0';
+    e->buf.len = e->pos - e->buf.data - 1;
+
+    e->ip += sizeof(uintptr_t);
+}
+
+
+static ngx_int_t
 ngx_stream_script_add_full_name_code(ngx_stream_script_compile_t *sc)
 {
     ngx_stream_script_full_name_code_t  *code;
@@ -1005,7 +1043,7 @@ ngx_stream_script_full_name_code(ngx_stream_script_engine_t *e)
     code = (ngx_stream_script_full_name_code_t *) e->ip;
 
     value.data = e->buf.data;
-    value.len = e->pos - e->buf.data;
+    value.len = e->pos - e->buf.data - 1;
 
     prefix = code->conf_prefix ? (ngx_str_t *) &ngx_cycle->conf_prefix:
                                  (ngx_str_t *) &ngx_cycle->prefix;
