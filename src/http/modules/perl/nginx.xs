@@ -44,12 +44,13 @@ ngx_http_perl_sv2str(pTHX_ ngx_http_request_t *r, ngx_str_t *s, SV *sv)
     p = (u_char *) SvPV(sv, len);
 
     s->len = len;
-    s->data = ngx_pnalloc(r->pool, len);
+    s->data = ngx_pnalloc(r->pool, len + 1);
     if (s->data == NULL) {
         return NGX_ERROR;
     }
 
     ngx_memcpy(s->data, p, len);
+    s->data[len] = '\0';
 
     ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                    "perl sv2str: %08XD \"%V\"", sv->sv_flags, s);
@@ -350,7 +351,7 @@ header_in(r, key)
         }
 
         if (len != h[i].key.len
-            || ngx_strcasecmp(p, h[i].key.data) != 0)
+            || ngx_strncasecmp(p, h[i].key.data, len) != 0)
         {
             continue;
         }
